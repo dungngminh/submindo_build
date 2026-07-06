@@ -5,52 +5,51 @@ description: >
 
 inputs:
   xcode-version:
-    description: 'Xcode version to select'
+    description: "Xcode version to select"
     required: false
-    default: '16.4'
+    default: "16.4"
   java-version:
-    description: 'Temurin JDK version for KMP linker'
+    description: "Temurin JDK version for KMP linker"
     required: false
-    default: '17'
+    default: "17"
   install-asc:
-    description: 'Install asc CLI (set false if already installed)'
+    description: "Install asc CLI (set false if already installed)"
     required: false
-    default: 'true'
+    default: "true"
   install-xcode:
-    description: 'Run xcode-select (set false on ubuntu publish job)'
+    description: "Run xcode-select (set false on ubuntu publish job)"
     required: false
-    default: 'true'
+    default: "true"
   asc-key-id:
-    description: 'App Store Connect API Key ID'
+    description: "App Store Connect API Key ID"
     required: true
   asc-issuer-id:
-    description: 'App Store Connect Issuer ID'
+    description: "App Store Connect Issuer ID"
     required: true
   asc-key-p8-base64:
-    description: 'base64-encoded AuthKey_*.p8'
+    description: "base64-encoded AuthKey_*.p8"
     required: true
   distribution-p12-base64:
-    description: 'base64-encoded Apple Distribution .p12. Leave empty to skip signing setup (publish-only jobs).'
+    description: "base64-encoded Apple Distribution .p12. Leave empty to skip signing setup (publish-only jobs)."
     required: false
-    default: ''
+    default: ""
   distribution-p12-password:
-    description: 'Password for the .p12'
+    description: "Password for the .p12"
     required: false
-    default: ''
+    default: ""
   bundle-id:
-    description: 'Bundle ID to match when selecting provisioning profile'
+    description: "Bundle ID to match when selecting provisioning profile"
     required: false
-    default: ''
+    default: ""
 
 outputs:
   provisioning-profile-uuid:
-    description: 'UUID of the installed App Store provisioning profile'
+    description: "UUID of the installed App Store provisioning profile"
     value: ${{ steps.install-profile.outputs.uuid }}
 
 runs:
   using: composite
   steps:
-
     - name: Select Xcode ${{ inputs.xcode-version }}
       if: ${{ inputs.install-xcode == 'true' }}
       shell: bash
@@ -90,7 +89,7 @@ runs:
         printf '%s\n' \
           '' \
           '# --- CI heap override (added by setup-ios-build) ---' \
-          'org.gradle.jvmargs=-Xmx5g -XX:+UseG1GC -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8' \
+          'org.gradle.jvmargs=-Xmx6g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8' \
           'kotlin.daemon.jvmargs=-Xmx768m -XX:MaxMetaspaceSize=384m' \
           'org.gradle.parallel=false' \
           'org.gradle.workers.max=1' \
