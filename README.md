@@ -85,7 +85,7 @@ Workflow: `.github/workflows/build_ios_app.yaml`
 | Job | Runner | What it does |
 |-----|--------|--------------|
 | **prepare** | `ubuntu-latest` | Resolve ref, `build_number = epoch/60`, extract `VERSION_NAME` + commit message |
-| **build** | `macos-15` | Checkout app, setup asc CLI + signing, write `version.properties`, `asc xcode archive` + export → IPA artifact |
+| **build** | `macos-15` | Checkout app, cache `~/.konan`, setup asc CLI + signing + CI heap overrides, write `version.properties`, `asc xcode archive` + export → IPA artifact |
 | **publish** | `ubuntu-latest` | `asc publish testflight` with release notes to configured tester group |
 
 Job graph is linear (`prepare → build → publish`) because there is a single publish destination. To add parallel post-build steps later (e.g. dSYM upload to Sentry, Slack notification), create separate jobs with `needs: build` alongside `publish`.
@@ -97,7 +97,14 @@ Job graph is linear (`prepare → build → publish`) because there is a single 
 | `extract-app-info` | Read `version.properties`, get commit message |
 | `checkout-app` | Checkout app repo + write `local.properties` secrets |
 | `setup-android-build` | Decode keystore, configure signing |
-| `setup-ios-build` | asc auth, import Distribution cert, install provisioning profile |
+| `setup-ios-build` | JDK/Gradle, CI heap overrides for ~7GB runners, asc auth, import Distribution cert, install provisioning profile |
+
+### iOS build performance notes
+
+- **Local** speed settings live in the app repo `gradle.properties` (parallel Gradle, Native compiler caches/daemon defaults, higher heaps).
+- **CI** must not copy those heaps blindly: `setup-ios-build` writes a `GRADLE_USER_HOME/gradle.properties` override (smaller Kotlin daemon, `parallel=false`, `workers.max=1`).
+- **`~/.konan` is cached** in `build_ios_app.yaml` (keyed on app `libs.versions.toml` + wrapper). Cold Kotlin/Native without this is the main macOS time sink.
+- If `linkReleaseFrameworkIosArm64` OOMs (exit 137) after a Kotlin upgrade, re-add `kotlin.native.cacheKind=none` to the CI-only override and keep local defaults intact.
 
 ### Versioning
 

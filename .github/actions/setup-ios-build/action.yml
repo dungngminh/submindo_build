@@ -44,8 +44,11 @@ inputs:
 
 outputs:
   provisioning-profile-uuid:
-    description: "UUID of the installed App Store provisioning profile"
+    description: "UUID of the main app App Store provisioning profile"
     value: ${{ steps.install-profile.outputs.uuid }}
+  provisioning-profile-widget-uuid:
+    description: "UUID of the widget extension App Store provisioning profile"
+    value: ${{ steps.install-profile.outputs.widget-uuid }}
 
 runs:
   using: composite
@@ -71,17 +74,19 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # The repo's gradle.properties sizes heaps for a dev Mac (Gradle 8g +
-        # Kotlin daemon 6g = 14g). GitHub-hosted macos Apple-silicon runners have
-        # only ~7 GB RAM, so the Kotlin/Native Release compile OOMs
-        # (java.lang.OutOfMemoryError / exit 137 -> ARCHIVE FAILED).
+        # App repo gradle.properties is sized for a local dev Mac. GitHub-hosted
+        # macos Apple-silicon runners have ~7 GB RAM, so Release K/N link can OOM
+        # (exit 137 -> ARCHIVE FAILED) without CI-only overrides.
         #
-        # GRADLE_USER_HOME/gradle.properties overrides the project gradle.properties,
-        # so we shrink the heaps here for CI only (dev machine config untouched).
-        # kotlin.native.disableCompilerDaemon=true means K/N compiles inside the
-        # Gradle daemon, so org.gradle.jvmargs IS the K/N compiler heap -> give it
-        # the bulk and keep the Kotlin JVM daemon small. Serialize Gradle work and
-        # rely on runner swap to absorb peak alongside Xcode's clang.
+        # GRADLE_USER_HOME/gradle.properties overrides the project file so local
+        # performance settings (parallel, Native caches/daemon defaults) stay
+        # untouched on developer machines. Here we:
+        # - cap Gradle heap for the linker peak
+        # - keep the Kotlin JVM daemon small
+        # - serialize workers to limit concurrent memory spikes next to Xcode/clang
+        # - do NOT force kotlin.native.cacheKind=none (rely on ~/.konan cache in the
+        #   workflow). Re-add cacheKind=none here if linkReleaseFrameworkIosArm64
+        #   starts OOMing again after cache warm-up.
         echo "Runner memory:"
         sysctl -n hw.memsize | awk '{ printf "  hw.memsize = %.1f GB\n", $1/1024/1024/1024 }'
         GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
@@ -93,7 +98,6 @@ runs:
           'kotlin.daemon.jvmargs=-Xmx768m -XX:MaxMetaspaceSize=384m' \
           'org.gradle.parallel=false' \
           'org.gradle.workers.max=1' \
-          'kotlin.native.cacheKind=none' \
           >> "$GRADLE_USER_HOME/gradle.properties"
         echo "Wrote CI heap override to $GRADLE_USER_HOME/gradle.properties"
 
@@ -185,7 +189,21 @@ runs:
           exit 1
         fi
 
+        # Resolve main app + widget App Store profiles.
+        # Prefer EXPLICIT bundle IDs (App Groups require them). Wildcard
+        # (me.komkatstudio.submindo.*) and bare "*" (general) are weaker fallbacks.
+        # Canonical profile names in the Xcode project / ExportOptions:
+        #   submindo         → me.komkatstudio.submindo
+        #   submindo.widget  → me.komkatstudio.submindo.UpcomingSubsWidget
+        WIDGET_BUNDLE_ID="${BUNDLE_ID:+${BUNDLE_ID}.UpcomingSubsWidget}"
+
         MATCHED_UUID=""
+        MATCHED_NAME=""
+        MATCH_SCORE=0
+        WIDGET_UUID=""
+        WIDGET_NAME=""
+        WIDGET_SCORE=0
+
         while IFS= read -r PROFILE_ID; do
           PROFILE_PATH="$RUNNER_TEMP/${PROFILE_ID}.mobileprovision"
 
@@ -193,33 +211,77 @@ runs:
             --id "$PROFILE_ID" \
             --output "$PROFILE_PATH"
 
-          # Inspect to get UUID + bundleId
           INSPECT=$(asc profiles inspect \
             --path "$PROFILE_PATH" \
             --output json)
 
           PROFILE_UUID=$(echo "$INSPECT" | jq -r '.uuid // empty')
           PROFILE_BUNDLE=$(echo "$INSPECT" | jq -r '.bundleId // empty')
+          PROFILE_NAME=$(echo "$INSPECT" | jq -r '.name // empty')
 
-          echo "Profile $PROFILE_ID → uuid=$PROFILE_UUID bundleId=$PROFILE_BUNDLE"
+          echo "Profile $PROFILE_ID → name=$PROFILE_NAME uuid=$PROFILE_UUID bundleId=$PROFILE_BUNDLE"
 
-          # Match by bundleId if provided, else first profile wins
-          if [ -z "$BUNDLE_ID" ] && [ -z "$MATCHED_UUID" ]; then
+          if [ -n "$BUNDLE_ID" ]; then
+            score=0
+            if [ "$PROFILE_BUNDLE" = "$BUNDLE_ID" ]; then
+              score=4
+            elif [ "$PROFILE_NAME" = "submindo" ] && [ "$PROFILE_BUNDLE" != "*" ]; then
+              # Named main profile even if inspect reports slight bundle variance
+              score=3
+            elif [ "$PROFILE_BUNDLE" = "${BUNDLE_ID}.*" ]; then
+              score=2
+            fi
+            if [ "$score" -gt "$MATCH_SCORE" ]; then
+              MATCH_SCORE=$score
+              MATCHED_UUID="$PROFILE_UUID"
+              MATCHED_NAME="$PROFILE_NAME"
+            fi
+          elif [ -z "$MATCHED_UUID" ]; then
             MATCHED_UUID="$PROFILE_UUID"
-          elif [ -n "$BUNDLE_ID" ] && [ "$PROFILE_BUNDLE" = "$BUNDLE_ID" ]; then
-            MATCHED_UUID="$PROFILE_UUID"
+            MATCHED_NAME="$PROFILE_NAME"
+            MATCH_SCORE=1
           fi
 
-          # Install regardless — xcodebuild scans the directory
+          if [ -n "$WIDGET_BUNDLE_ID" ]; then
+            wscore=0
+            if [ "$PROFILE_BUNDLE" = "$WIDGET_BUNDLE_ID" ]; then
+              wscore=4
+            elif [ "$PROFILE_NAME" = "submindo.widget" ]; then
+              wscore=3
+            fi
+            if [ "$wscore" -gt "$WIDGET_SCORE" ]; then
+              WIDGET_SCORE=$wscore
+              WIDGET_UUID="$PROFILE_UUID"
+              WIDGET_NAME="$PROFILE_NAME"
+            fi
+          fi
+
+          # Install all — archive/export match by PROVISIONING_PROFILE_SPECIFIER name
           asc profiles local install --path "$PROFILE_PATH"
           echo "Installed $PROFILE_ID"
         done <<< "$PROFILE_IDS"
 
         if [ -z "$MATCHED_UUID" ]; then
-          echo "ERROR: No profile matched bundle ID '${BUNDLE_ID}'" >&2
+          echo "ERROR: No App Store profile matched main bundle '${BUNDLE_ID}'" >&2
+          echo "Hint: create IOS_APP_STORE profile named 'submindo' for explicit App ID ${BUNDLE_ID} (with App Groups)" >&2
           exit 1
         fi
 
-        echo "Resolved PROVISIONING_PROFILE_UUID=$MATCHED_UUID"
+        if [ -n "$WIDGET_BUNDLE_ID" ] && [ -z "$WIDGET_UUID" ]; then
+          echo "ERROR: No App Store profile matched widget bundle '${WIDGET_BUNDLE_ID}'" >&2
+          echo "Hint: create IOS_APP_STORE profile named 'submindo.widget' for explicit App ID ${WIDGET_BUNDLE_ID} (with App Groups)" >&2
+          exit 1
+        fi
+
+        if [ "$MATCH_SCORE" -lt 3 ]; then
+          echo "WARNING: main profile is not explicit (score=$MATCH_SCORE name=${MATCHED_NAME}). App Groups may fail. Prefer profile 'submindo' on App ID ${BUNDLE_ID}." >&2
+        fi
+
+        echo "Resolved main  PROVISIONING_PROFILE_UUID=$MATCHED_UUID name=${MATCHED_NAME:-?} score=$MATCH_SCORE"
+        echo "Resolved widget PROVISIONING_PROFILE_UUID=${WIDGET_UUID:-n/a} name=${WIDGET_NAME:-n/a} score=$WIDGET_SCORE"
         echo "uuid=$MATCHED_UUID" >> "$GITHUB_OUTPUT"
+        echo "widget-uuid=${WIDGET_UUID}" >> "$GITHUB_OUTPUT"
         echo "PROVISIONING_PROFILE_UUID=$MATCHED_UUID" >> "$GITHUB_ENV"
+        if [ -n "${WIDGET_UUID}" ]; then
+          echo "PROVISIONING_PROFILE_WIDGET_UUID=$WIDGET_UUID" >> "$GITHUB_ENV"
+        fi

@@ -18,6 +18,9 @@ inputs:
   gemini-key:
     description: 'GEMINI_API_KEY value'
     required: true
+  deepseek-key:
+    description: 'DEEPSEEK_API_KEY value'
+    required: true
   revenuecat-android-key:
     description: 'RevenueCat Android API key'
     required: true
@@ -41,6 +44,7 @@ runs:
       working-directory: ${{ inputs.app-dir }}
       env:
         GEMINI_API_KEY: ${{ inputs.gemini-key }}
+        DEEPSEEK_API_KEY: ${{ inputs.deepseek-key }}
         RC_ANDROID: ${{ inputs.revenuecat-android-key }}
         RC_IOS: ${{ inputs.revenuecat-ios-key }}
       run: |
@@ -49,6 +53,7 @@ runs:
             echo "sdk.dir=${ANDROID_HOME}"
           fi
           echo "GEMINI_API_KEY=${GEMINI_API_KEY}"
+          echo "DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}"
           echo "REVENUECAT_ANDROID_API_KEY=${RC_ANDROID}"
           echo "REVENUECAT_IOS_API_KEY=${RC_IOS}"
         } > local.properties

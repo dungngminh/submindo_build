@@ -81,8 +81,19 @@ jobs:
           ref: ${{ needs.prepare.outputs.ref }}
           app-dir: ${{ env.APP_DIR }}
           gemini-key: ${{ secrets.GEMINI_API_KEY }}
+          deepseek-key: ${{ secrets.DEEPSEEK_API_KEY }}
           revenuecat-android-key: ${{ secrets.REVENUECAT_ANDROID_API_KEY }}
           revenuecat-ios-key: ${{ secrets.REVENUECAT_IOS_API_KEY }}
+
+      # Kotlin/Native toolchain + compiler caches. Cold K/N on macos runners is the
+      # dominant CI cost; setup-gradle does not cover ~/.konan.
+      - name: Cache Kotlin/Native (~/.konan)
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/gradle/libs.versions.toml', 'app/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Setup iOS build env
         uses: ./.github/actions/setup-ios-build
@@ -116,8 +127,10 @@ jobs:
           EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
           mkdir -p build
 
-          sed "s/__PROFILE_UUID__/${PROVISIONING_PROFILE_UUID}/g" ".asc/export-options-template.plist" > "$EXPORT_OPTIONS"
-          echo "ExportOptions.plist written (profile=${PROVISIONING_PROFILE_UUID})"
+          # ExportOptions maps bundle IDs → profile *names* (submindo / submindo.widget).
+          # Profiles are installed by setup-ios-build; no UUID substitution needed.
+          cp ".asc/export-options-template.plist" "$EXPORT_OPTIONS"
+          echo "ExportOptions.plist written (main=${PROVISIONING_PROFILE_UUID:-?} widget=${PROVISIONING_PROFILE_WIDGET_UUID:-?})"
 
           # Archive with automatic signing. Manual signing flags here apply to
           # EVERY target in the graph, including SPM packages (Firebase, etc)
