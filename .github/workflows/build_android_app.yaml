@@ -83,6 +83,7 @@ jobs:
           agent-key: ${{ secrets.AGENT_API_KEY }}
           revenuecat-android-key: ${{ secrets.REVENUECAT_ANDROID_API_KEY }}
           revenuecat-ios-key: ${{ secrets.REVENUECAT_IOS_API_KEY }}
+          google-drive-web-client-id: ${{ secrets.GOOGLE_DRIVE_WEB_CLIENT_ID }}
 
       - name: Setup Android build env
         uses: ./.github/actions/setup-android-build

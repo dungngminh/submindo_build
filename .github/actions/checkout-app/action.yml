@@ -27,6 +27,10 @@ inputs:
   revenuecat-ios-key:
     description: 'RevenueCat iOS API key'
     required: true
+  google-drive-web-client-id:
+    description: 'Web OAuth client ID for Google Drive sync. Android only; leave empty for iOS builds.'
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -47,6 +51,7 @@ runs:
         AGENT_API_KEY: ${{ inputs.agent-key }}
         RC_ANDROID: ${{ inputs.revenuecat-android-key }}
         RC_IOS: ${{ inputs.revenuecat-ios-key }}
+        GOOGLE_DRIVE_WEB_CLIENT_ID: ${{ inputs.google-drive-web-client-id }}
       run: |
         {
           if [ -n "${ANDROID_HOME:-}" ]; then
@@ -56,4 +61,5 @@ runs:
           echo "AGENT_API_KEY=${AGENT_API_KEY}"
           echo "REVENUECAT_ANDROID_API_KEY=${RC_ANDROID}"
           echo "REVENUECAT_IOS_API_KEY=${RC_IOS}"
+          echo "GOOGLE_DRIVE_WEB_CLIENT_ID=${GOOGLE_DRIVE_WEB_CLIENT_ID}"
         } > local.properties
